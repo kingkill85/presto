@@ -205,8 +205,11 @@ _next_sync = 0
 
 
 def sync_clock(now):
-    """Set the RTC from NTP once WiFi is up; retry every 10 s until it works."""
+    """Set the RTC from NTP once WiFi is up; retry every 10 s until it works.
+    Without WiFi the PC sets it over USB (herdr.clock_set)."""
     global clock_synced, _next_sync
+    if herdr.clock_set:
+        clock_synced = True
     if clock_synced or time.ticks_diff(now, _next_sync) < 0 or not _wlan.isconnected():
         return
     _next_sync = time.ticks_add(now, 10000)

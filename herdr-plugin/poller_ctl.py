@@ -32,6 +32,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.environ.get("HERDR_PLUGIN_STATE_DIR") or os.path.join(HERE, ".state")
@@ -87,12 +88,12 @@ def service_active():
         return False
 
 
-def start():
+def start(*extra):
     if running_pid():
         return "already running"
     if service_active():
         return f"runs as the service {SERVICE}"
-    cmd = command()
+    cmd = command(*extra)
     os.makedirs(STATE, exist_ok=True)
     if os.path.getsize(LOGFILE) > 1_000_000 if os.path.exists(LOGFILE) else False:
         os.replace(LOGFILE, LOGFILE + ".1")
@@ -178,8 +179,27 @@ def uninstall_service():
     return "removed"
 
 
+def status_json():
+    """For the Herdr app's presto mod: is the poller up, and the USB link."""
+    try:
+        with open(os.path.join(STATE, "usb.json")) as f:
+            usb = json.load(f)
+    except (OSError, ValueError):
+        usb = None
+    pid = running_pid()
+    return json.dumps({"poller": bool(pid) or service_active(), "pid": pid,
+                       "stopped": os.path.exists(STOPPED), "usb": usb})
+
+
 def main():
     action = sys.argv[1] if len(sys.argv) > 1 else "ensure"
+    # `ensure --source hc --json`: options for the poller, --json prints status_json() at the end
+    extra = [a for a in sys.argv[2:] if a != "--json"]
+    as_json = "--json" in sys.argv[2:]
+    # started from Windows (wsl.exe -e) PATH lacks ~/.local/bin, where hc lives
+    local_bin = os.path.expanduser("~/.local/bin")
+    if local_bin not in os.environ.get("PATH", "").split(":"):
+        os.environ["PATH"] = os.environ.get("PATH", "") + ":" + local_bin
     if action == "run":  # the service: agents and spaces from hc, never exits
         cmd = command("--source", "hc")
         os.execv(cmd[0], cmd)
@@ -194,21 +214,25 @@ def main():
     if action == "ensure":
         # Respect a deliberate stop and a disabled config
         if os.path.exists(STOPPED) or settings().get("enabled") is False:
-            print("disabled")
+            result = "disabled"
         else:
-            print(start())
+            result = start(*extra)
+        print(status_json() if as_json else result)
     elif action == "start":
         if os.path.exists(STOPPED):
             os.remove(STOPPED)
-        print(start())
+        print(start(*extra))
     elif action == "stop":
         open(STOPPED, "w").close()
         print(stop())
     elif action == "restart":
         stop()
+        time.sleep(0.5)  # let it go before the pid check
         if os.path.exists(STOPPED):
             os.remove(STOPPED)
-        print(start())
+        print(start(*extra))
+    elif action == "status" and as_json:
+        print(status_json())
     elif action == "status":
         pid = running_pid()
         print(f"running (pid {pid})" if pid else "not running")

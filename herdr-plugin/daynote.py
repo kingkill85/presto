@@ -23,6 +23,7 @@ note written on another computer shows up; local changes are never touched.
   python3 daynote.py /path/to/notes      # from that folder
 """
 
+import glob
 import json
 import os
 import re
@@ -35,7 +36,15 @@ OBSIDIAN_CONFIGS = (  # where Obsidian lists its vaults
     "~/.config/obsidian/obsidian.json",
     "~/.var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json",  # Flatpak
     "~/Library/Application Support/obsidian/obsidian.json",  # macOS
+    "/mnt/c/Users/*/AppData/Roaming/obsidian/obsidian.json",  # Windows, seen from WSL
 )
+
+
+def local_path(path):
+    """A vault path from Windows' Obsidian (C:\\...) as WSL sees it."""
+    if len(path) > 2 and path[1] == ":" and path[2] in "\\/":
+        return "/mnt/" + path[0].lower() + path[2:].replace("\\", "/")
+    return path
 PULL_S = 300
 EVENTS = "Termine"  # section headings in the note
 TASKS = "Aufgaben"
@@ -108,13 +117,15 @@ def items(lines):
 
 def vaults():
     """Paths of the vaults Obsidian knows on this computer, open ones first."""
-    for name in OBSIDIAN_CONFIGS:
-        try:
-            with open(os.path.expanduser(name)) as f:
-                known = json.load(f).get("vaults", {}).values()
-        except (OSError, ValueError):
-            continue
-        return [v["path"] for v in sorted(known, key=lambda v: not v.get("open")) if v.get("path")]
+    for pattern in OBSIDIAN_CONFIGS:
+        for name in sorted(glob.glob(os.path.expanduser(pattern))):
+            try:
+                with open(name) as f:
+                    known = json.load(f).get("vaults", {}).values()
+            except (OSError, ValueError):
+                continue
+            return [local_path(v["path"]) for v in sorted(known, key=lambda v: not v.get("open")) if v.get("path")]
+    return []
     return []
 
 

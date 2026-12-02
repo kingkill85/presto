@@ -23,3 +23,7 @@ native/*/*.mpy
 *.state.bak
 *.wad
 *.WAD
+
+# local poller config (private paths, pinned pipelines)
+herdr-plugin/pipelines.json
+herdr-plugin/ha.json

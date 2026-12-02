@@ -43,7 +43,8 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-import hc  # same directory
+import ha  # same directory
+import hc
 import udp  # same directory
 
 PORT = 47474
@@ -424,7 +425,10 @@ def main():
         watcher = hc.Watcher()
         watcher.start()
 
-    sock = udp.Sender()  # in WSL2 broadcasts go out through Windows
+    state = os.environ.get("HERDR_PLUGIN_STATE_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), ".state")
+    os.makedirs(state, exist_ok=True)
+    # in WSL2 broadcasts go out through Windows; usb.json shows the USB link (poller_ctl.py status --json)
+    sock = udp.Sender(usb_status=os.path.join(state, "usb.json"))
     misses = 0
     latest = []  # the last pipeline and daily note messages, sent again between the rounds
     while True:
@@ -470,6 +474,14 @@ def main():
                         print(use.decode())
             except Exception as e:
                 print(f"usage: {e}", flush=True)
+            ha_cfg = ha.config()  # for a Presto that can't reach HA itself
+            if ha_cfg:
+                try:
+                    home = json.dumps(ha.collect(SOURCE, ha_cfg), separators=(",", ":")).encode()
+                    latest.append(home)
+                    sock.sendto(home, (args.target, PORT))
+                except Exception as e:
+                    print(f"home assistant: {e}", flush=True)
             if args.once:
                 print(payload.decode())
             else:

@@ -6,11 +6,21 @@
 # every 30 s plus the agent status again. When Herdr
 # closes the poller says goodbye ("none"); if the PC just goes away the status
 # fades out after a few minutes without updates.
+#
+# Without a usable WiFi (an office network the Presto can't join) the same
+# packets arrive over USB: herdr-plugin/udp.py writes them to the serial port
+# as frames "\x1e" + five digit length + JSON, plus {"type": "time", "utc": ..}
+# for the clock. Read as whole blocks: byte by byte takes ~80 ms per KB.
 
 import json
+import machine
 import network
+import select
 import socket
+import sys
 import time
+
+from desk.data import ha
 
 PORT = 47474
 AGENT_STALE_MS = 3 * 60 * 1000
@@ -40,6 +50,12 @@ MAX_RECENT = 12  # two columns in the scene (scene.PIPE_ROWS)
 
 _wlan = network.WLAN(network.STA_IF)
 _sock = None
+_stdin = select.poll()
+_stdin.register(sys.stdin, select.POLLIN)
+_read = sys.stdin.buffer.read
+FRAME = b"\x1e"
+MAX_FRAMES = 8  # per call, so a flood can't stall the animation
+clock_set = False  # the RTC was set from a time frame
 
 
 def _watch_agents(entries):
@@ -170,6 +186,13 @@ def _receive(msg, now):
             _days[src] = [msg, now]
         else:  # no date: Herdr closed there
             _days.pop(src, None)
+    elif kind == "ha":
+        ha.receive(msg, now)
+    elif kind == "time":
+        global clock_set
+        t = time.gmtime(int(msg["utc"]))
+        machine.RTC().datetime((t[0], t[1], t[2], t[6], t[3], t[4], t[5], 0))
+        clock_set = True
     elif kind == "pipelines":
         if msg["status"] == "none":  # no pipelines there, or Herdr closed
             _pipes.pop(src, None)
@@ -181,31 +204,57 @@ def _receive(msg, now):
         _agents[src] = [msg["status"], msg.get("list", []), now]
 
 
-def poll(now):
-    """Read every waiting packet without blocking; forget computers that went
-    quiet."""
+def _handle(data, now):
+    try:
+        _receive(json.loads(data), now)
+        return True
+    except (ValueError, KeyError, TypeError, OverflowError):
+        return False
+
+
+def _poll_udp(now):
     global _sock
     if _sock is None:
         if not _wlan.isconnected():
-            return
+            return False
         try:
             _sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             _sock.bind(("0.0.0.0", PORT))
             _sock.setblocking(False)
         except OSError:
             _sock = None
-            return
+            return False
     changed = False
     while True:
         try:
             data = _sock.recv(4096)  # pipeline lists are ~1 KB, a smaller buffer drops them
         except OSError:
             break
+        changed = _handle(data, now) or changed
+    return changed
+
+
+def _poll_usb(now):
+    """Frames from the PC over USB; anything else on the line is skipped."""
+    changed = False
+    frames = 0
+    while frames < MAX_FRAMES and _stdin.poll(0):
+        if _read(1) != FRAME:
+            continue
         try:
-            _receive(json.loads(data), now)
-            changed = True
-        except (ValueError, KeyError, TypeError):
-            pass
+            size = int(_read(5))
+        except ValueError:
+            continue
+        frames += 1
+        changed = _handle(_read(size), now) or changed
+    return changed
+
+
+def poll(now):
+    """Read every waiting packet without blocking; forget computers that went
+    quiet."""
+    changed = _poll_udp(now)
+    changed = _poll_usb(now) or changed
     for table, stale_ms in ((_agents, AGENT_STALE_MS), (_pipes, PIPE_STALE_MS), (_days, PIPE_STALE_MS),
                             (_usage, PIPE_STALE_MS)):
         for src in [src for src, v in table.items() if time.ticks_diff(now, v[-1]) > stale_ms]:

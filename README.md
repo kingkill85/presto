@@ -331,6 +331,29 @@ In WSL2 (NAT network) a broadcast doesn't leave the VM, so `udp.py` hands
 broadcasts to Windows' `python.exe`, which sends them on every network interface.
 That needs Python installed on Windows and `python3` in WSL.
 
+Without a usable network (the Presto only does 2.4 GHz WiFi) plug it into the
+computer by USB: `udp.py` sends every packet over the serial port too and sets
+the Presto's clock. That needs `pyserial` (in WSL on the Windows side:
+`python.exe -m pip install pyserial`). Home Assistant comes through the poller
+then, if it can reach HA (e.g. an external URL): put `ha.json` next to
+`pipelines.json`, `{"url": "https://ha.example.org", "token": "...",
+"entities": [...]}` with the entities of `ha_config.py`. Keep it out of git.
+
+The Herdr desktop app runs no Herdr plugins. Its mod `herdr-app-mod/presto`
+keeps the poller running instead and shows in the status bar whether it runs
+and whether the Presto takes the data over USB. Copy the folder to
+`~/.config/herdr-app/mods/presto/` and split the status bar block of your
+(cloned) layout into a row:
+
+```json
+{ "id": "status-row", "type": "row", "size": { "px": 28 }, "children": [
+  { "id": "status", "type": "block", "content": { "mod": "status-usage" }, "size": { "weight": 1 } },
+  { "id": "presto", "type": "block", "size": { "px": 120 }, "content": { "mod": "presto",
+    "props": { "script": "/home/you/presto/herdr-plugin/poller_ctl.py", "distro": "Ubuntu" } } } ] }
+```
+
+`distro` is the WSL distribution (Windows only).
+
 ## CI pipelines of the active spaces
 
 The same plugin also runs `herdr-plugin/pipelines.py`. Every 30 s it asks

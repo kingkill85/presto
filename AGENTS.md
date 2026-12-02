@@ -71,6 +71,11 @@ features and setup. This file is the single source of agent instructions;
   driver takes precedence over `/lib` (and fails with v2 cards). Our driver
   mounts cards at `/sd`.
 - `herdr-plugin/` contains host-side Python scripts and the Herdr manifest.
+- `herdr-app-mod/presto/` is a mod for the Herdr desktop app (copy it to
+  `~/.config/herdr-app/mods/presto/`, add a block with props `script`,
+  `distro` to the layout). It runs `poller_ctl.py ensure --source hc --json`
+  every 30 s (via `wsl.exe` on Windows) and shows two dots: poller, USB link
+  (`.state/usb.json`, written by `udp.py`). Mods read props via `props()`.
 - `device/games.py` is the only visible game app. `game_catalog.py` discovers
   virtual system folders without loading cores. `game_ui.py` provides the shared
   touch/pad menu; `game_launch.py` routes internal runtimes via RAMFS/reset.
@@ -235,6 +240,16 @@ names, credentials, and tokens out of committed code, examples, and logs.
   Stale agents and pipelines expire after three minutes without updates.
 - In WSL2 (NAT, mirrored networking doesn't work on the laptop) broadcasts go
   out through a `python.exe` relay on Windows (`udp.py`); unicast is sent directly.
+- Every packet also goes over USB to a plugged-in Presto (pyserial; in WSL via
+  the relay): frames `\x1e` + five-digit length + JSON, plus a `type: time`
+  frame before each that sets the RTC without WiFi (6 GHz-only or foreign
+  networks). `herdr.py` reads them from stdin in whole blocks (byte-wise reads
+  take ~80 ms per KB). The port is opened per packet so mpremote still works;
+  use `mpremote resume` to inspect the running desk without a soft reset.
+- `herdr-plugin/ha.py` fetches the HA entities over HTTPS (ignored `ha.json`
+  in the config dir: url, token, entities; Cloudflare needs a non-urllib
+  User-Agent) and sends `type: ha` with only the shown attributes. The device
+  (`data/ha.py`) uses these relayed states while its own client has none.
 - The Herdr desktop app runs on herdr-core (`hc`, no plugins). There
   `pipelines.py --source hc` runs as the systemd user service `presto-poller`
   (`poller_ctl.py install-service`, `run`): agents and spaces come from the

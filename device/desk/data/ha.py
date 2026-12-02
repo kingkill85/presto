@@ -1,7 +1,11 @@
 # Home Assistant: weather, sun, presence, rooms and batteries.
 # ha_config.py lists the entities, HA_TOKEN in secrets.py turns it on.
+# Without HA on the network (no WiFi, another network) the PC's poller sends
+# the states ({"type": "ha"} via herdr, herdr-plugin/ha.py); they count while
+# the own client has none.
 
 import network
+import time
 
 try:
     from secrets import HA_TOKEN
@@ -12,6 +16,10 @@ except ImportError:
     HAC = None
 
 client = None  # HAClient once WiFi is up
+RELAY_STALE_MS = 3 * 60 * 1000
+_relay = {}  # entity_id -> {"state", "attributes"} from the PC
+_relay_rx = 0
+_relay_version = 0
 _wlan = network.WLAN(network.STA_IF)
 
 CONDITION_DE = {
@@ -47,18 +55,39 @@ def poll(now):
     client.poll(now)
 
 
+def receive(msg, now):
+    """States relayed by the PC (herdr.py hands them over)."""
+    global _relay, _relay_rx, _relay_version
+    states = msg["states"]
+    if states != _relay:
+        _relay = states
+        _relay_version += 1
+    _relay_rx = now
+
+
+def _states():
+    if client and client.states:
+        return client.states
+    if _relay and time.ticks_diff(time.ticks_ms(), _relay_rx) < RELAY_STALE_MS:
+        return _relay
+    return None
+
+
 def ready():
     """Is there any data yet?"""
-    return bool(client and client.states)
+    return bool(_states())
 
 
 def version():
     """Counts up whenever a state changes."""
-    return client.version if client else -1
+    if client and client.states:
+        return client.version
+    return -2 - _relay_version if _states() else -1
 
 
 def state(eid):
-    return client.states.get(eid) if client and eid else None
+    states = _states()
+    return states.get(eid) if states and eid else None
 
 
 def weather_state():
